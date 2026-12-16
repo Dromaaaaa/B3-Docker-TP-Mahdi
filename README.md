@@ -34,12 +34,9 @@ Consignes du niveau :
 |---|---|
 | Hyperviseur | Proxmox VE |
 | Machine | VM Ubuntu Desktop, réseau de lab `10.10.10.0/24` derrière OPNsense |
-| Rédaction et git | VS Code et Git Bash sur le PC |
-| Exécution Docker | Session SSH sur la VM, dossier `/home/mehdi/tp-engineer` |
+| Dossier de travail | `/home/mehdi/tp-engineer` sur la VM |
 | Accès au site | `http://192.168.1.6:3000` |
 | Images | `mysql:8.4` et `wordpress-tp`, construite à partir de `wordpress` |
-
-Les fichiers sont écrits et versionnés sur le PC, puis copiés sur la VM avec `scp` pour être exécutés.
 
 ## Fichiers du projet
 
@@ -132,62 +129,16 @@ Le réseau `app` et les volumes `dbdata` et `wpdata` sont ceux du niveau 1 : le 
 
 ## Déroulement
 
-### 1. Envoi des fichiers sur la VM
+### 1. Fichiers sur la VM
 
-Création du dossier de travail sur la VM :
-
-```bash
-mkdir -p /home/mehdi/tp-engineer
-```
-
-Premier essai d'envoi depuis le PC :
-
-```bash
-scp Dockerfile uploads.ini .env mehdi@192.168.1.6:/home/mehdi/tp-engineer/
-```
-
-![Fichiers créés dans le mauvais dossier](captures/erreur-01-scp-fichier-introuvable.png)
-
-> [!WARNING]
-> **`scp: stat local "Dockerfile": No such file or directory`**
->
-> Les fichiers avaient été créés dans VS Code dans un autre dossier que celui du dépôt (on le voit dans le fil d'Ariane, en haut de l'éditeur). `scp`, lancé depuis le dépôt, ne trouvait donc pas le `Dockerfile`. Correction : déplacement des fichiers dans le dépôt avec `mv`, puis création du `.gitignore` qui manquait.
-
-Deuxième essai :
-
-![Permission refusée sur la VM](captures/erreur-02-scp-permission.png)
-
-> [!WARNING]
-> **`scp: dest open "/home/mehdi/tp-engineer/Dockerfile": Permission denied`**
->
-> Le dossier `/home/mehdi/tp-engineer` avait été créé dans une session root (`sudo -i`) : il appartenait donc à root. `scp` se connecte avec le compte `mehdi`, qui n'avait pas le droit d'y écrire.
-
-![chown lancé sur le PC](captures/erreur-03-chown-sur-le-pc.png)
-
-> [!WARNING]
-> **`chown: invalid user: 'mehdi:mehdi'`**
->
-> La commande de correction a d'abord été tapée dans Git Bash, sur le PC Windows, au lieu de la session SSH. Le PC ne connaît ni l'utilisateur `mehdi` ni le dossier de la VM. Correction : même commande lancée dans la session SSH sur la VM.
-
-Correction sur la VM :
-
-```bash
-chown mehdi:mehdi /home/mehdi/tp-engineer
-ls -ld /home/mehdi/tp-engineer
-```
-
-Envoi réussi depuis le PC :
-
-![Envoi réussi](captures/01-scp.png)
-
-Vérification sur la VM, le dossier et les trois fichiers appartiennent à `mehdi` :
+Le `Dockerfile`, `uploads.ini` et `.env` sont placés dans le dossier de travail `/home/mehdi/tp-engineer` de la VM.
 
 ```bash
 cd /home/mehdi/tp-engineer
 ls -la
 ```
 
-![Fichiers présents sur la VM](captures/02-fichiers-vm.png)
+![Fichiers présents sur la VM](captures/01-fichiers-vm.png)
 
 ### 2. Suppression des conteneurs du niveau 1
 
@@ -199,7 +150,7 @@ docker rm web db
 docker ps -a
 ```
 
-![Suppression des conteneurs](captures/03-suppression.png)
+![Suppression des conteneurs](captures/02-suppression.png)
 
 ### 3. Construction de l'image
 
@@ -207,7 +158,7 @@ docker ps -a
 docker build -t wordpress-tp .
 ```
 
-![Build de l'image](captures/04-build.png)
+![Build de l'image](captures/03-build.png)
 
 Le build exécute les deux étapes du Dockerfile :
 
@@ -220,7 +171,7 @@ L'image est ensuite nommée `wordpress-tp:latest`.
 docker images
 ```
 
-![Liste des images](captures/05-images.png)
+![Liste des images](captures/04-images.png)
 
 `wordpress-tp` apparaît à côté de l'image d'origine `wordpress`.
 
@@ -234,7 +185,7 @@ docker run -d --name db --network app \
  mysql:8.4
 ```
 
-![Lancement de MySQL](captures/06-mysql.png)
+![Lancement de MySQL](captures/05-mysql.png)
 
 Par rapport au niveau 1, les quatre options `-e` sont remplacées par `--env-file .env`, et `--restart unless-stopped` est ajouté.
 
@@ -257,7 +208,7 @@ docker run -d --name web --network app \
 | `--memory 512m` | limite la mémoire vive utilisable par le conteneur à 512 Mo |
 | `wordpress-tp` | image construite à l'étape 3, à la place de `wordpress` |
 
-![Lancement de WordPress](captures/07-wordpress.png)
+![Lancement de WordPress](captures/06-wordpress.png)
 
 Le même fichier `.env` sert aux deux conteneurs : chacun lit les variables qui le concernent et ignore les autres.
 
@@ -267,7 +218,7 @@ Le même fichier `.env` sert aux deux conteneurs : chacun lit les variables qui 
 docker ps
 ```
 
-![Conteneur healthy](captures/08-healthy.png)
+![Conteneur healthy](captures/07-healthy.png)
 
 La colonne `STATUS` de `web` affiche `(healthy)` : le test du Dockerfile réussit. Le statut est passé à `healthy` au bout de 12 secondes seulement, car pendant la période de démarrage Docker lance les tests plus souvent que l'intervalle de 30 secondes. `db` n'affiche pas de statut de santé, car aucun health check n'est défini pour lui.
 
@@ -275,7 +226,7 @@ La colonne `STATUS` de `web` affiche `(healthy)` : le test du Dockerfile réussi
 docker inspect --format '{{.State.Health.Status}}' web
 ```
 
-![Statut de santé](captures/09-health-inspect.png)
+![Statut de santé](captures/08-health-inspect.png)
 
 ### 7. Limite mémoire
 
@@ -283,7 +234,7 @@ docker inspect --format '{{.State.Health.Status}}' web
 docker stats --no-stream web
 ```
 
-![Consommation mémoire](captures/10-memoire.png)
+![Consommation mémoire](captures/09-memoire.png)
 
 La colonne `MEM USAGE / LIMIT` affiche `177.5MiB / 512MiB` : la limite de 512 Mo est bien appliquée, et WordPress en utilise environ 35 %.
 
@@ -297,7 +248,7 @@ systemctl restart docker
 docker ps
 ```
 
-![Service Docker introuvable](captures/erreur-04-docker-service.png)
+![Service Docker introuvable](captures/erreur-docker-service.png)
 
 > [!WARNING]
 > **`Failed to restart docker.service: Unit docker.service not found.`**
@@ -316,7 +267,7 @@ docker inspect --format '{{.RestartCount}}' web
 
 `docker inspect --format '{{.State.Pid}}' web` renvoie le PID du processus Apache du conteneur, vu depuis la VM. `kill -9` le termine sans lui laisser le temps de s'arrêter proprement, comme lors d'un vrai plantage.
 
-![Redémarrage automatique](captures/11-restart.png)
+![Redémarrage automatique](captures/10-restart.png)
 
 Résultat :
 
@@ -330,7 +281,7 @@ Résultat :
 docker network inspect app
 ```
 
-![Inspection du réseau](captures/12-network-inspect.png)
+![Inspection du réseau](captures/11-network-inspect.png)
 
 | Information | Valeur |
 |---|---|
@@ -344,7 +295,7 @@ Ces adresses ne sont jamais utilisées directement : WordPress se connecte à `d
 
 Le même réseau est visible côté VM avec `ip a` :
 
-![Bridge du réseau app sur la VM](captures/13-bridge-ip-a.png)
+![Bridge du réseau app sur la VM](captures/12-bridge-ip-a.png)
 
 - l'interface `br-c61625ff7894` porte l'adresse de la passerelle `172.18.0.1`, et son nom reprend le début de l'identifiant du réseau `app` (`c61625ff7894...`) ;
 - les deux interfaces `veth...` rattachées à ce bridge relient chacune un conteneur au réseau ;
@@ -352,7 +303,7 @@ Le même réseau est visible côté VM avec `ip a` :
 
 ### 10. Vérification du site
 
-![Site fonctionnel](captures/14-site.png)
+![Site fonctionnel](captures/13-site.png)
 
 Le site fonctionne avec l'image personnalisée, et l'article créé au niveau 1 est toujours présent grâce aux volumes.
 
@@ -360,17 +311,12 @@ Le site fonctionne avec l'image personnalisée, et l'article créé au niveau 1 
 
 | Erreur | Cause | Correction |
 |---|---|---|
-| `scp: stat local "Dockerfile": No such file or directory` | Fichiers créés dans un autre dossier que le dépôt | Déplacement des fichiers dans le dépôt avec `mv` |
-| `scp: dest open ...: Permission denied` | Dossier de destination créé par root, `scp` connecté en `mehdi` | `chown mehdi:mehdi /home/mehdi/tp-engineer` sur la VM |
-| `chown: invalid user: 'mehdi:mehdi'` | Commande tapée dans Git Bash sur le PC au lieu de la session SSH | Même commande dans la session SSH |
 | `Unit docker.service not found` | Le démon Docker de la VM ne tourne pas sous ce nom d'unité systemd | Test de la restart policy par un plantage simulé avec `kill -9` |
 
 ## Commandes utilisées
 
 | Commande | Rôle |
 |---|---|
-| `scp <fichiers> mehdi@<ip>:<dossier>` | copie des fichiers du PC vers la VM |
-| `chown <user>:<groupe> <dossier>` | change le propriétaire d'un dossier |
 | `docker build -t <nom> .` | construit une image à partir du Dockerfile du dossier courant |
 | `docker images` | liste les images |
 | `docker run ... --env-file .env` | charge les variables d'environnement depuis un fichier |

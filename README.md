@@ -1,277 +1,392 @@
-# TP Docker : Niveau 1, Novice
+# TP Docker : Niveau 2, Engineer
 
-Déploiement de WordPress et MySQL en ligne de commande avec Docker, sur un réseau dédié et avec des volumes persistants.
+Image WordPress personnalisée avec un Dockerfile, health check, restart policy, limite mémoire et mots de passe sortis des commandes dans un fichier `.env`.
+
+Le niveau 1 (WordPress et MySQL en ligne de commande) est sur la branche [`novice`](../../tree/novice).
 
 ## Sommaire
 
 1. [Objectif](#objectif)
 2. [Environnement](#environnement)
-3. [Architecture](#architecture)
-4. [Déroulement](#déroulement)
-5. [Récapitulatif des erreurs](#récapitulatif-des-erreurs)
-6. [Commandes utilisées](#commandes-utilisées)
-7. [Points retenus](#points-retenus)
+3. [Fichiers du projet](#fichiers-du-projet)
+4. [Architecture](#architecture)
+5. [Déroulement](#déroulement)
+6. [Récapitulatif des erreurs](#récapitulatif-des-erreurs)
+7. [Commandes utilisées](#commandes-utilisées)
+8. [Points retenus](#points-retenus)
 
 ## Objectif
 
-Faire tourner un site WordPress relié à une base MySQL, chacun dans son propre conteneur, puis prouver que le contenu du site survit à la suppression complète des conteneurs.
+Reprendre la stack du niveau 1 et la rendre plus solide et plus propre.
 
 Consignes du niveau :
 
-- créer un réseau Docker dédié ;
-- lancer MySQL avec un volume et un mot de passe ;
-- lancer WordPress sur le même réseau, avec son propre volume et le port 3000 ouvert ;
-- connecter WordPress à MySQL via le réseau ;
-- installer WordPress et créer un article ;
-- arrêter puis supprimer les conteneurs ;
-- relancer et vérifier que l'article est toujours présent.
+- créer un Dockerfile basé sur l'image WordPress ;
+- ajouter un health check pour connaître l'état du conteneur ;
+- ajouter une restart policy ;
+- limiter la mémoire de WordPress à 512 Mo ;
+- inspecter le réseau avec `docker network inspect` ;
+- mettre les mots de passe dans un fichier `.env`.
 
 ## Environnement
 
 | Élément | Détail |
 |---|---|
 | Hyperviseur | Proxmox VE |
-| Machine | VM Ubuntu Desktop |
-| Réseau | Réseau de lab `10.10.10.0/24`, isolé derrière un pare-feu OPNsense |
-| IP de la VM | `10.10.10.146` |
-| Accès depuis le PC | `http://192.168.1.6:3000`, via une redirection de port sur le WAN d'OPNsense |
-| Images | `mysql:8.4` et `wordpress` (Docker Hub, images officielles) |
+| Machine | VM Ubuntu Desktop, réseau de lab `10.10.10.0/24` derrière OPNsense |
+| Rédaction et git | VS Code et Git Bash sur le PC |
+| Exécution Docker | Session SSH sur la VM, dossier `/home/mehdi/tp-engineer` |
+| Accès au site | `http://192.168.1.6:3000` |
+| Images | `mysql:8.4` et `wordpress-tp`, construite à partir de `wordpress` |
+
+Les fichiers sont écrits et versionnés sur le PC, puis copiés sur la VM avec `scp` pour être exécutés.
+
+## Fichiers du projet
+
+```
+.
+├── Dockerfile        recette de l'image wordpress-tp
+├── uploads.ini       configuration PHP copiée dans l'image
+├── .env              mots de passe réels, non versionné
+├── .env.example      modèle du .env, versionné
+├── .gitignore        exclut .env du dépôt
+└── captures/         captures d'écran du TP
+```
+
+### Dockerfile
+
+```dockerfile
+# Image de base : WordPress officiel
+FROM wordpress
+
+# Configuration PHP personnalisée (taille d'upload des médias)
+COPY uploads.ini /usr/local/etc/php/conf.d/uploads.ini
+
+# Port HTTP utilisé par Apache
+EXPOSE 80
+
+# Vérifie toutes les 30 s que WordPress répond
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD curl -fs -o /dev/null http://localhost/wp-login.php || exit 1
+```
+
+| Instruction | Rôle |
+|---|---|
+| `FROM wordpress` | part de l'image officielle WordPress (Apache et PHP déjà configurés) |
+| `COPY uploads.ini ...` | ajoute un fichier de configuration PHP dans le dossier lu automatiquement par PHP au démarrage |
+| `EXPOSE 80` | documente le port utilisé par Apache dans le conteneur |
+| `HEALTHCHECK` | définit le test que Docker lance régulièrement pour savoir si le conteneur fonctionne |
+
+Paramètres du health check :
+
+| Paramètre | Valeur | Signification |
+|---|---|---|
+| `--interval` | 30 s | délai entre deux tests |
+| `--timeout` | 5 s | au-delà, le test est considéré comme échoué |
+| `--start-period` | 30 s | temps laissé au démarrage, les échecs n'y sont pas comptés |
+| `--retries` | 3 | nombre d'échecs consécutifs avant de passer en `unhealthy` |
+
+Le test appelle `wp-login.php` avec `curl`. L'option `-f` fait échouer `curl` si le serveur répond par une erreur HTTP, ce qui arrive par exemple quand WordPress n'arrive plus à joindre sa base de données. Le test vérifie donc à la fois Apache, PHP et la connexion à MySQL.
+
+### uploads.ini
+
+```ini
+upload_max_filesize = 64M
+post_max_size = 64M
+```
+
+Augmente la taille maximale des fichiers envoyés dans la médiathèque de WordPress, très basse par défaut.
+
+### .env.example
+
+```env
+MYSQL_ROOT_PASSWORD=changeme
+MYSQL_DATABASE=wordpress
+MYSQL_USER=wp
+MYSQL_PASSWORD=changeme
+
+WORDPRESS_DB_HOST=db:3306
+WORDPRESS_DB_USER=wp
+WORDPRESS_DB_PASSWORD=changeme
+WORDPRESS_DB_NAME=wordpress
+```
+
+Le vrai fichier `.env` a la même structure avec les mots de passe réels. Il n'est pas versionné grâce au `.gitignore` :
+
+```
+.env
+```
+
+Pour reproduire le projet : copier `.env.example` en `.env` et remplacer les `changeme`.
+
+Les mots de passe du `.env` sont les mêmes qu'au niveau 1. MySQL n'applique les variables `MYSQL_*` qu'au premier démarrage, quand le volume est vide. Le volume `dbdata` contient déjà la base du niveau 1 : avec d'autres mots de passe, WordPress n'aurait plus pu s'y connecter.
 
 ## Architecture
 
-```
-            PC (réseau de la box)
-                    |
-                    |  http://192.168.1.6:3000
-                    v
-          OPNsense (redirection de port 3000)
-                    |
-                    v
-   VM Ubuntu 10.10.10.146 : port 3000 publié
-   +----------------------------------------------+
-   |  Réseau Docker "app"                         |
-   |                                              |
-   |   +-----------------+    +---------------+   |
-   |   |  web            |    |  db           |   |
-   |   |  wordpress      |--->|  mysql:8.4    |   |
-   |   |  port 80        |    |  port 3306    |   |
-   |   +--------+--------+    +-------+-------+   |
-   |            |                     |           |
-   +------------|---------------------|-----------+
-                v                     v
-         volume wpdata          volume dbdata
-         /var/www/html          /var/lib/mysql
-```
+| Conteneur | Image | Réseau | Volume | Port publié | Restart policy | Mémoire | Health check |
+|---|---|---|---|---|---|---|---|
+| `db` | `mysql:8.4` | `app` | `dbdata` sur `/var/lib/mysql` | aucun | `unless-stopped` | non limitée | non |
+| `web` | `wordpress-tp` | `app` | `wpdata` sur `/var/www/html` | `3000` vers `80` | `unless-stopped` | 512 Mo | oui |
 
-| Conteneur | Image | Réseau | Volume | Port publié |
-|---|---|---|---|---|
-| `db` | `mysql:8.4` | `app` | `dbdata` sur `/var/lib/mysql` | aucun |
-| `web` | `wordpress` | `app` | `wpdata` sur `/var/www/html` | `3000` vers `80` |
-
-WordPress joint MySQL par le nom du conteneur, `db`, grâce au DNS interne du réseau `app`. MySQL n'est pas exposé en dehors de Docker : seul WordPress est accessible depuis l'extérieur.
-
-Les deux volumes n'ont pas le même rôle :
-
-- `dbdata` contient la base de données : articles, utilisateurs, réglages du site ;
-- `wpdata` contient les fichiers de WordPress : thèmes, extensions, médias envoyés.
+Le réseau `app` et les volumes `dbdata` et `wpdata` sont ceux du niveau 1 : le site et son contenu sont conservés.
 
 ## Déroulement
 
-### 1. Création des volumes et premier lancement de MySQL
+### 1. Envoi des fichiers sur la VM
 
-Création d'un volume pour MySQL et d'un volume pour WordPress, puis premier essai de lancement de la base de données.
-
-```bash
-docker volume create dbdata
-docker volume create wpdata
-docker volume ls
-```
-
-![Création des volumes et échec du lancement de MySQL](image.png)
-
-Cette première tentative contient trois erreurs.
-
-> [!WARNING]
-> **`pull access denied for wpdata`**
->
-> J'ai tapé `docker create wpdata` au lieu de `docker volume create wpdata`. `docker create` sert à créer un conteneur à partir d'une image : Docker a donc cherché une image nommée `wpdata` sur Docker Hub, qui n'existe pas. La commande corrigée a ensuite bien créé le volume.
-
-> [!WARNING]
-> **`volume : commande introuvable`**
->
-> Commande tapée sans le préfixe `docker`. Corrigé avec `docker volume ls`.
-
-> [!WARNING]
-> **`failed to set up container networking: network app not found`**
->
-> Le réseau `app` n'existait pas. Ma première commande `docker network create app` avait échoué à cause d'une erreur de droits (`permission denied`), et une fois passé en root je ne l'avais jamais relancée. Docker a quand même créé le conteneur `db`, mais n'a pas pu le démarrer.
->
-> Autre problème dans cette commande : il manquait le volume `-v dbdata:/var/lib/mysql`. Sans lui, les données de MySQL seraient restées dans le conteneur et auraient été perdues à sa suppression.
-
-### 2. Création du réseau et lancement correct de MySQL
-
-Suppression du conteneur `db` créé à moitié, création du réseau, puis relance de MySQL avec le volume.
+Création du dossier de travail sur la VM :
 
 ```bash
-docker rm db
-docker network create app
-docker run -d --name db --network app \
- -e MYSQL_ROOT_PASSWORD=root123 \
- -e MYSQL_DATABASE=wordpress \
- -e MYSQL_USER=wp \
- -e MYSQL_PASSWORD=pass123 \
- -v dbdata:/var/lib/mysql \
- mysql:8.4
-docker ps
+mkdir -p /home/mehdi/tp-engineer
 ```
 
-| Option | Rôle |
-|---|---|
-| `-d` | lance le conteneur en arrière-plan |
-| `--name db` | nomme le conteneur, ce nom sert aussi d'adresse sur le réseau |
-| `--network app` | branche le conteneur sur le réseau dédié |
-| `-e MYSQL_...` | crée le mot de passe root, la base `wordpress` et l'utilisateur `wp` au premier démarrage |
-| `-v dbdata:/var/lib/mysql` | stocke les données de MySQL dans le volume `dbdata` |
+Premier essai d'envoi depuis le PC :
 
-![Création du réseau et lancement de MySQL](image-1.png)
+```bash
+scp Dockerfile uploads.ini .env mehdi@192.168.1.6:/home/mehdi/tp-engineer/
+```
 
-Le conteneur `db` est `Up`. Les ports `3306/tcp` et `33060/tcp` apparaissent sans `0.0.0.0:` devant : ils ne sont accessibles que depuis le réseau Docker, pas depuis l'hôte.
-
-### 3. Lancement de WordPress
-
-Premier essai :
-
-![Premier lancement de WordPress sur le port 8080](image-2.png)
+![Fichiers créés dans le mauvais dossier](captures/erreur-01-scp-fichier-introuvable.png)
 
 > [!WARNING]
-> **Mauvais port et volume manquant**
+> **`scp: stat local "Dockerfile": No such file or directory`**
 >
-> J'ai repris la commande de l'exemple du cours sans l'adapter à la consigne : WordPress était publié sur le port 8080 au lieu de 3000, et n'avait pas son propre volume. Le conteneur a été arrêté et supprimé avec `docker stop web` puis `docker rm web`.
+> Les fichiers avaient été créés dans VS Code dans un autre dossier que celui du dépôt (on le voit dans le fil d'Ariane, en haut de l'éditeur). `scp`, lancé depuis le dépôt, ne trouvait donc pas le `Dockerfile`. Correction : déplacement des fichiers dans le dépôt avec `mv`, puis création du `.gitignore` qui manquait.
 
-Commande corrigée :
+Deuxième essai :
 
-```bash
-docker run -d --name web --network app \
- -e WORDPRESS_DB_HOST=db:3306 \
- -e WORDPRESS_DB_USER=wp \
- -e WORDPRESS_DB_PASSWORD=pass123 \
- -e WORDPRESS_DB_NAME=wordpress \
- -v wpdata:/var/www/html \
- -p 3000:80 wordpress
-```
+![Permission refusée sur la VM](captures/erreur-02-scp-permission.png)
 
-| Option | Rôle |
-|---|---|
-| `-e WORDPRESS_DB_HOST=db:3306` | adresse de la base : le nom du conteneur MySQL et son port |
-| `-e WORDPRESS_DB_USER`, `PASSWORD`, `NAME` | identifiants créés au lancement de MySQL |
-| `-v wpdata:/var/www/html` | stocke les fichiers de WordPress dans le volume `wpdata` |
-| `-p 3000:80` | publie le port 80 du conteneur sur le port 3000 de la VM |
+> [!WARNING]
+> **`scp: dest open "/home/mehdi/tp-engineer/Dockerfile": Permission denied`**
+>
+> Le dossier `/home/mehdi/tp-engineer` avait été créé dans une session root (`sudo -i`) : il appartenait donc à root. `scp` se connecte avec le compte `mehdi`, qui n'avait pas le droit d'y écrire.
 
-![Lancement de WordPress](image-3.png)
+![chown lancé sur le PC](captures/erreur-03-chown-sur-le-pc.png)
 
-### 4. Vérification des conteneurs
+> [!WARNING]
+> **`chown: invalid user: 'mehdi:mehdi'`**
+>
+> La commande de correction a d'abord été tapée dans Git Bash, sur le PC Windows, au lieu de la session SSH. Le PC ne connaît ni l'utilisateur `mehdi` ni le dossier de la VM. Correction : même commande lancée dans la session SSH sur la VM.
+
+Correction sur la VM :
 
 ```bash
-docker ps
+chown mehdi:mehdi /home/mehdi/tp-engineer
+ls -ld /home/mehdi/tp-engineer
 ```
 
-![Les deux conteneurs tournent](image-4.png)
+Envoi réussi depuis le PC :
 
-Les deux conteneurs sont `Up`. La ligne de `web` affiche `0.0.0.0:3000->80/tcp` : WordPress est joignable sur le port 3000 de la VM.
+![Envoi réussi](captures/01-scp.png)
 
-### 5. Installation de WordPress et création d'un article
+Vérification sur la VM, le dossier et les trois fichiers appartiennent à `mehdi` :
 
-WordPress a été installé depuis le navigateur du PC sur `http://192.168.1.6:3000` (langue, nom du site « Docker-TP », compte administrateur), puis un article a été rédigé pour servir de témoin pendant le test de persistance.
+```bash
+cd /home/mehdi/tp-engineer
+ls -la
+```
 
-![Rédaction de l'article](image-5.png)
+![Fichiers présents sur la VM](captures/02-fichiers-vm.png)
 
-Après publication, la liste contient deux articles : l'article d'exemple créé par WordPress à l'installation, et l'article « Test docker tp travail ».
+### 2. Suppression des conteneurs du niveau 1
 
-![Liste des articles](image-6.png)
-
-![Article publié sur le site](image-7.png)
-
-### 6. Arrêt et suppression des conteneurs
+Les conteneurs `db` et `web` du niveau 1 doivent être supprimés pour libérer leurs noms. Les volumes ne sont pas touchés.
 
 ```bash
 docker stop web db
 docker rm web db
 docker ps -a
-docker volume ls
 ```
 
-![Arrêt et suppression des conteneurs](image-8.png)
+![Suppression des conteneurs](captures/03-suppression.png)
 
-`docker ps -a` ne montre plus `web` ni `db` : il ne reste que l'ancien conteneur `hello-world` du test d'installation de Docker. Les volumes `dbdata` et `wpdata`, eux, sont toujours présents.
+### 3. Construction de l'image
 
-![Les volumes sont conservés](image-9.png)
+```bash
+docker build -t wordpress-tp .
+```
 
-Les deux volumes au nom aléatoire viennent des conteneurs lancés sans `-v` lors des erreurs précédentes. Les images `mysql` et `wordpress` déclarent un dossier de données : quand aucun volume n'est précisé, Docker crée automatiquement un volume anonyme pour ce dossier. Ils ne sont pas utilisés par la stack finale.
+![Build de l'image](captures/04-build.png)
 
-### 7. Relance des conteneurs
+Le build exécute les deux étapes du Dockerfile :
 
-Relance avec exactement les mêmes commandes qu'aux étapes 2 et 3, donc avec les mêmes volumes.
+- `[1/2] FROM docker.io/library/wordpress:latest` : récupération de l'image de base ;
+- `[2/2] COPY uploads.ini /usr/local/etc/php/conf.d/uploads.ini` : ajout de la configuration PHP.
+
+L'image est ensuite nommée `wordpress-tp:latest`.
+
+```bash
+docker images
+```
+
+![Liste des images](captures/05-images.png)
+
+`wordpress-tp` apparaît à côté de l'image d'origine `wordpress`.
+
+### 4. Lancement de MySQL
 
 ```bash
 docker run -d --name db --network app \
- -e MYSQL_ROOT_PASSWORD=root123 \
- -e MYSQL_DATABASE=wordpress \
- -e MYSQL_USER=wp \
- -e MYSQL_PASSWORD=pass123 \
+ --env-file .env \
  -v dbdata:/var/lib/mysql \
+ --restart unless-stopped \
  mysql:8.4
+```
 
+![Lancement de MySQL](captures/06-mysql.png)
+
+Par rapport au niveau 1, les quatre options `-e` sont remplacées par `--env-file .env`, et `--restart unless-stopped` est ajouté.
+
+### 5. Lancement de WordPress depuis l'image personnalisée
+
+```bash
 docker run -d --name web --network app \
- -e WORDPRESS_DB_HOST=db:3306 \
- -e WORDPRESS_DB_USER=wp \
- -e WORDPRESS_DB_PASSWORD=pass123 \
- -e WORDPRESS_DB_NAME=wordpress \
+ --env-file .env \
  -v wpdata:/var/www/html \
- -p 3000:80 wordpress
+ -p 3000:80 \
+ --restart unless-stopped \
+ --memory 512m \
+ wordpress-tp
+```
 
+| Option | Rôle |
+|---|---|
+| `--env-file .env` | charge les variables depuis le fichier, les mots de passe n'apparaissent plus dans la commande ni dans l'historique du shell |
+| `--restart unless-stopped` | relance le conteneur s'il s'arrête de lui-même ou au redémarrage du démon Docker, sauf s'il a été arrêté volontairement avec `docker stop` |
+| `--memory 512m` | limite la mémoire vive utilisable par le conteneur à 512 Mo |
+| `wordpress-tp` | image construite à l'étape 3, à la place de `wordpress` |
+
+![Lancement de WordPress](captures/07-wordpress.png)
+
+Le même fichier `.env` sert aux deux conteneurs : chacun lit les variables qui le concernent et ignore les autres.
+
+### 6. Health check
+
+```bash
 docker ps
 ```
 
-![Relance des conteneurs](image-10.png)
+![Conteneur healthy](captures/08-healthy.png)
 
-Les identifiants des conteneurs ont changé (`fb910453d4cc` et `dd6e6144dac8` au lieu de `3b4840347d9c` et `e2629ee840f9`) : ce sont bien de nouveaux conteneurs, créés de zéro.
+La colonne `STATUS` de `web` affiche `(healthy)` : le test du Dockerfile réussit. Le statut est passé à `healthy` au bout de 12 secondes seulement, car pendant la période de démarrage Docker lance les tests plus souvent que l'intervalle de 30 secondes. `db` n'affiche pas de statut de santé, car aucun health check n'est défini pour lui.
 
-### 8. Vérification finale
+```bash
+docker inspect --format '{{.State.Health.Status}}' web
+```
 
-![L'article est toujours présent](image-11.png)
+![Statut de santé](captures/09-health-inspect.png)
 
-L'article « Test docker tp travail » est toujours là et WordPress ne redemande pas son installation. Les conteneurs ont été détruits puis recréés, mais les données sont restées dans les volumes : la persistance fonctionne.
+### 7. Limite mémoire
+
+```bash
+docker stats --no-stream web
+```
+
+![Consommation mémoire](captures/10-memoire.png)
+
+La colonne `MEM USAGE / LIMIT` affiche `177.5MiB / 512MiB` : la limite de 512 Mo est bien appliquée, et WordPress en utilise environ 35 %.
+
+### 8. Restart policy
+
+Premier essai : redémarrer le démon Docker pour vérifier que les conteneurs reviennent seuls.
+
+```bash
+docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' web
+systemctl restart docker
+docker ps
+```
+
+![Service Docker introuvable](captures/erreur-04-docker-service.png)
+
+> [!WARNING]
+> **`Failed to restart docker.service: Unit docker.service not found.`**
+>
+> La policy `unless-stopped` est bien enregistrée, mais le démon Docker de cette VM ne tourne pas sous l'unité systemd `docker.service`. Le nom du service dépend de la méthode d'installation de Docker (par exemple `snap.docker.dockerd` pour une installation via snap). Correction : test de la restart policy en simulant un plantage du conteneur, ce qui ne dépend pas du nom du service.
+
+Simulation d'un plantage : le processus principal du conteneur est tué brutalement depuis la VM.
+
+```bash
+docker inspect --format '{{.RestartCount}}' web
+kill -9 $(docker inspect --format '{{.State.Pid}}' web)
+sleep 5
+docker ps
+docker inspect --format '{{.RestartCount}}' web
+```
+
+`docker inspect --format '{{.State.Pid}}' web` renvoie le PID du processus Apache du conteneur, vu depuis la VM. `kill -9` le termine sans lui laisser le temps de s'arrêter proprement, comme lors d'un vrai plantage.
+
+![Redémarrage automatique](captures/11-restart.png)
+
+Résultat :
+
+- le compteur `RestartCount` passe de `0` à `1` : Docker a relancé le conteneur tout seul ;
+- `web` est `Up 4 seconds` alors que `db` est toujours `Up 14 minutes` : seul WordPress a été relancé ;
+- `web` repasse en `(health: starting)` : le health check repart de zéro à chaque redémarrage du conteneur.
+
+### 9. Inspection du réseau
+
+```bash
+docker network inspect app
+```
+
+![Inspection du réseau](captures/12-network-inspect.png)
+
+| Information | Valeur |
+|---|---|
+| Driver | `bridge` |
+| Sous-réseau | `172.18.0.0/16` |
+| Passerelle | `172.18.0.1` |
+| `db` | `172.18.0.2` |
+| `web` | `172.18.0.3` |
+
+Ces adresses ne sont jamais utilisées directement : WordPress se connecte à `db:3306`, et le DNS interne de Docker traduit `db` en `172.18.0.2`.
+
+Le même réseau est visible côté VM avec `ip a` :
+
+![Bridge du réseau app sur la VM](captures/13-bridge-ip-a.png)
+
+- l'interface `br-c61625ff7894` porte l'adresse de la passerelle `172.18.0.1`, et son nom reprend le début de l'identifiant du réseau `app` (`c61625ff7894...`) ;
+- les deux interfaces `veth...` rattachées à ce bridge relient chacune un conteneur au réseau ;
+- `docker0` (`172.17.0.1`) est le réseau par défaut de Docker, inutilisé ici, d'où son état `DOWN`.
+
+### 10. Vérification du site
+
+![Site fonctionnel](captures/14-site.png)
+
+Le site fonctionne avec l'image personnalisée, et l'article créé au niveau 1 est toujours présent grâce aux volumes.
 
 ## Récapitulatif des erreurs
 
 | Erreur | Cause | Correction |
 |---|---|---|
-| `permission denied while trying to connect to the docker API at unix:///var/run/docker.sock` | L'utilisateur `mehdi` n'a pas les droits sur le socket Docker, réservé à root et au groupe `docker` | Passage en root avec `sudo -i` |
-| `su: Échec de l'authentification` | Sur Ubuntu, le compte root est verrouillé par défaut et n'a pas de mot de passe | `sudo -i`, qui demande le mot de passe de l'utilisateur courant |
-| `pull access denied for wpdata` | `docker create` au lieu de `docker volume create` : Docker a cherché une image `wpdata` | `docker volume create wpdata` |
-| `volume : commande introuvable` | Préfixe `docker` oublié | `docker volume ls` |
-| `network app not found` | Création du réseau échouée à cause des droits et jamais relancée | `docker rm db` puis `docker network create app` |
-| MySQL lancé sans volume | Option `-v` oubliée, les données auraient été perdues | Ajout de `-v dbdata:/var/lib/mysql` |
-| WordPress sur le port 8080 sans volume | Exemple du cours repris sans l'adapter à la consigne | Relance avec `-p 3000:80` et `-v wpdata:/var/www/html` |
+| `scp: stat local "Dockerfile": No such file or directory` | Fichiers créés dans un autre dossier que le dépôt | Déplacement des fichiers dans le dépôt avec `mv` |
+| `scp: dest open ...: Permission denied` | Dossier de destination créé par root, `scp` connecté en `mehdi` | `chown mehdi:mehdi /home/mehdi/tp-engineer` sur la VM |
+| `chown: invalid user: 'mehdi:mehdi'` | Commande tapée dans Git Bash sur le PC au lieu de la session SSH | Même commande dans la session SSH |
+| `Unit docker.service not found` | Le démon Docker de la VM ne tourne pas sous ce nom d'unité systemd | Test de la restart policy par un plantage simulé avec `kill -9` |
 
 ## Commandes utilisées
 
 | Commande | Rôle |
 |---|---|
-| `docker network create app` | crée le réseau dédié |
-| `docker volume create <nom>` | crée un volume nommé |
-| `docker volume ls` | liste les volumes |
-| `docker run -d --name ... --network ... -e ... -v ... -p ... <image>` | crée et démarre un conteneur |
-| `docker ps` | liste les conteneurs en cours d'exécution |
-| `docker ps -a` | liste tous les conteneurs, y compris arrêtés |
-| `docker logs <nom>` | affiche la sortie d'un conteneur |
-| `docker stop <nom>` | arrête un conteneur |
-| `docker rm <nom>` | supprime un conteneur |
+| `scp <fichiers> mehdi@<ip>:<dossier>` | copie des fichiers du PC vers la VM |
+| `chown <user>:<groupe> <dossier>` | change le propriétaire d'un dossier |
+| `docker build -t <nom> .` | construit une image à partir du Dockerfile du dossier courant |
+| `docker images` | liste les images |
+| `docker run ... --env-file .env` | charge les variables d'environnement depuis un fichier |
+| `docker run ... --restart unless-stopped` | définit la restart policy |
+| `docker run ... --memory 512m` | limite la mémoire du conteneur |
+| `docker inspect --format '{{.State.Health.Status}}' <nom>` | affiche l'état de santé |
+| `docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' <nom>` | affiche la restart policy |
+| `docker inspect --format '{{.RestartCount}}' <nom>` | affiche le nombre de redémarrages automatiques |
+| `docker stats --no-stream <nom>` | affiche la consommation de ressources |
+| `docker network inspect <réseau>` | affiche la configuration du réseau et les conteneurs connectés |
 
 ## Points retenus
 
-- **Le conteneur est jetable, le volume persiste.** Sans `-v`, toutes les données disparaissent au `docker rm`.
-- **Les conteneurs se joignent par leur nom** sur un réseau Docker dédié, sans avoir besoin de connaître leurs adresses IP.
-- **Dans `-p 3000:80`**, le port de gauche est celui de l'hôte, celui de droite celui du conteneur.
-- **Une commande `docker run` qui échoue peut quand même créer le conteneur.** Il faut le supprimer avant de relancer avec le même nom.
-- **Un port non publié reste interne** : MySQL n'est joignable que par les conteneurs du réseau `app`, ce qui limite la surface d'exposition.
+- **Un Dockerfile part toujours d'une image existante.** Ici, une seule instruction `COPY` suffit pour adapter WordPress sans tout reconstruire.
+- **Un conteneur `Up` n'est pas forcément un conteneur qui fonctionne.** Le health check vérifie que l'application répond vraiment.
+- **`unless-stopped` relance le conteneur après un plantage**, mais respecte un arrêt volontaire fait avec `docker stop`.
+- **La limite mémoire protège l'hôte** : un WordPress qui s'emballe ne peut pas consommer toute la RAM de la VM.
+- **Les mots de passe ne doivent pas être dans les commandes ni dans le dépôt.** Le `.env` reste local, seul `.env.example` est versionné.
+- **Les variables `MYSQL_*` ne servent qu'à l'initialisation** : changer le `.env` ne change pas les mots de passe d'une base déjà créée.
